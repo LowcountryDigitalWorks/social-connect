@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: social-connect-security-${{ github.event.pull_request.number || github.ref }
+  group: social-connect-security-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   secret-scan:
@@ -16,12 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: Scan exact tracked snapshot and reachable history
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -40,11 +40,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Run checksum-pinned CodeQL CLI and require results
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"

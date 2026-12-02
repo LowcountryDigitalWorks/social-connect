@@ -19,7 +19,7 @@ Social Connect is designed to help an agency invite the right customer to author
 | Live OAuth, publishing, reporting | Not enabled |
 | Deployment | Protected synthetic runtime qualification and independent security review pending |
 
-The [current development branch](https://github.com/LowcountryDigitalWorks/social-connect/tree/social-connect/dev13-staging) contains the integrated candidate. The [initial source PR](https://github.com/LowcountryDigitalWorks/social-connect/pull/1) is an earlier frozen review slice, not a production release.
+The [current source PR](https://github.com/LowcountryDigitalWorks/social-connect/pull/1) contains the integrated candidate, not a production release. Check its exact head and hosted validation before use.
 
 ## Intended workflow
 
@@ -56,7 +56,7 @@ From a clean development checkout:
 ```sh
 git clone https://github.com/LowcountryDigitalWorks/social-connect.git
 cd social-connect
-git checkout social-connect/dev13-staging
+git checkout social-connect/dev03-selection
 node --version
 node src/build-static.mjs
 git diff --exit-code -- src/staging-assets.mjs
@@ -65,7 +65,7 @@ node --test src/*.test.mjs
 
 The test suite exercises the offline selection contract, identity verification, D1-style transactional sessions using local SQLite, HTTP authorization, browser transport, mapping reconciliation and static asset routing.
 
-Latest verified source baseline before this documentation change: [DEV14 commit 3145f1c5](https://github.com/LowcountryDigitalWorks/social-connect/commit/3145f1c5de19e89c8c3b8b84bca3556daad2a29a) — [85/85 hosted tests passed](https://github.com/LowcountryDigitalWorks/social-connect/actions/runs/46940209332). A green source suite is not proof of production security or a deployed service.
+Historical DEV15 source baseline: [91/91 hosted tests passed](https://github.com/LowcountryDigitalWorks/social-connect/actions/runs/46955988880). Consult the current PR head's source tests and security checks for current evidence. Green source tests alone do not establish production security or deployment.
 
 ## Repository guide
 

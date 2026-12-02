@@ -1,7 +1,7 @@
 name: Social Connect source tests
 on:
   push:
-    branches: ['social-connect/dev13-staging']
+    branches: ['main', 'social-connect/dev13-staging']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
@@ -31,7 +31,12 @@ jobs:
           node --version
           node src/build-static.mjs
           git diff --exit-code -- src/staging-assets.mjs
-          node --test src/*.test.mjs
+          node --test src/*.test.mjs | tee "$RUNNER_TEMP/social-tests.tap"
+          grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+          node src/build-worker-bundle.mjs > "$RUNNER_TEMP/social-worker-bundle.json"
+          node -e 'const p=require(process.argv[1]); console.log("Bundle SHA256:",p.bundleSha256,"modules:",p.modules.length); if(p.modules.length!==6)process.exit(1)' "$RUNNER_TEMP/social-worker-bundle.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm "$RUNNER_TEMP/social-worker-bundle.json"
+ "$RUNNER_TEMP/social-tests.tap" >> "$GITHUB_STEP_SUMMARY"
+          rm "$RUNNER_TEMP/social-tests.tap"
           node src/build-worker-bundle.mjs > "$RUNNER_TEMP/social-worker-bundle.json"
           node -e 'const p=require(process.argv[1]); console.log("Bundle SHA256:",p.bundleSha256,"modules:",p.modules.length); if(p.modules.length!==6)process.exit(1)' "$RUNNER_TEMP/social-worker-bundle.json"
           rm "$RUNNER_TEMP/social-worker-bundle.json"

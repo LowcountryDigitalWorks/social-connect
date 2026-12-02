@@ -1,0 +1,91 @@
+name: Social Connect security scans
+on:
+  push:
+    branches: [main, 'social-connect/dev03-selection']
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: social-connect-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan exact tracked snapshot and reachable history
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          image=ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          docker pull "$image"
+          snapshot=$(mktemp -d)
+          trap 'rm -rf -- "$snapshot"' EXIT
+          git archive HEAD | tar -x -C "$snapshot"
+          docker run --rm --network none --read-only -v "$snapshot:/scan:ro" "$image" dir /scan --redact=100 --no-banner --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null
+          docker run --rm --network none --read-only -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/scan -v "$GITHUB_WORKSPACE:/scan:ro" "$image" git /scan --log-opts=HEAD --redact=100 --no-banner --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null
+          printf 'Gitleaks exact tracked snapshot + reachable history: PASS (%s)\n' "$EXPECTED_HEAD" >> "$GITHUB_STEP_SUMMARY"
+  sast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run checksum-pinned CodeQL CLI and require results
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          for language in javascript actions; do
+            case "$language" in
+              javascript) hash=872a02eaa11b6ed6dac33796d1b964827d12ab93582db5479de579ea8f6a3539 ;;
+              actions) hash=3cbe676d1ed731d0befbdc9fb6637c8957e8e3ac389adbc3d75a6cb9f2cc20cc ;;
+            esac
+            asset="codeql-bundle-$language-linux64.tar.zst"
+            curl --fail --silent --show-error --location --proto '=https' --max-time 180 "https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/$asset" -o "$work/$asset"
+            printf '%s  %s\n' "$hash" "$work/$asset" | sha256sum --check --strict
+            mkdir "$work/$language"
+            tar --zstd -xf "$work/$asset" -C "$work/$language"
+            codeql="$work/$language/codeql/codeql"
+            "$codeql" version
+            "$codeql" database create "$work/$language-db" --language="$language" --source-root="$GITHUB_WORKSPACE" --threads=2 --ram=4096
+            "$codeql" database analyze "$work/$language-db" --format=sarifv2.1.0 --output="$work/$language.sarif" --threads=2 --ram=4096
+            python3 - "$work/$language.sarif" "$language" <<'PY'
+          import json, os, pathlib, sys
+          file, language = sys.argv[1:]
+          data = json.loads(pathlib.Path(file).read_text())
+          runs = data.get("runs")
+          if not isinstance(runs, list) or not runs:
+              sys.exit("No analysis runs")
+          findings = []
+          for run in runs:
+              if not run["tool"]["driver"]["name"].startswith("CodeQL"):
+                  sys.exit("Unexpected SARIF producer")
+              if not isinstance(run.get("results"), list):
+                  sys.exit("Missing results list")
+              if any(i.get("executionSuccessful") is False for i in run.get("invocations", [])):
+                  sys.exit("Unsuccessful analysis invocation")
+              findings.extend(str(r.get("ruleId", "unknown")) for r in run["results"])
+          print(f"CodeQL {language}: {len(runs)} run(s); {len(findings)} result(s)")
+          if findings:
+              print("Rule IDs:", ", ".join(sorted(set(findings))))
+              sys.exit(1)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"CodeQL {language}: {len(runs)} run(s), zero results.\n")
+          PY
+            rm -rf -- "$work/$language" "$work/$language-db" "$work/$asset" "$work/$language.sarif"
+          done

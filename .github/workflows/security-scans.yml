@@ -37,65 +37,55 @@ jobs:
   sast:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [javascript-typescript, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }
           persist-credentials: false
-      - name: Verify exact head
+      - name: Run checksum-pinned CodeQL CLI and require results
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: ${{ matrix.language }
-          build-mode: none
-          tools: linked
-          queries: security-extended
-          dependency-caching: false
-          trap-caching: false
-      - name: Analyze locally without uploading SARIF or database
-        id: analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          upload: never
-          upload-database: false
-          output: ${{ runner.temp }}/social-codeql
-      - name: Require successful analysis and no unresolved results
-        env:
-          SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }
-          LANGUAGE: ${{ matrix.language }
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          for language in javascript actions; do
+            case "$language" in
+              javascript) hash=872a02eaa11b6ed6dac33796d1b964827d12ab93582db5479de579ea8f6a3539 ;;
+              actions) hash=3cbe676d1ed731d0befbdc9fb6637c8957e8e3ac389adbc3d75a6cb9f2cc20cc ;;
+            esac
+            asset="codeql-bundle-$language-linux64.tar.zst"
+            curl --fail --silent --show-error --location --proto '=https' --max-time 180 "https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/$asset" -o "$work/$asset"
+            printf '%s  %s\n' "$hash" "$work/$asset" | sha256sum --check --strict
+            mkdir "$work/$language"
+            tar --zstd -xf "$work/$asset" -C "$work/$language"
+            codeql="$work/$language/codeql/codeql"
+            "$codeql" version
+            "$codeql" database create "$work/$language-db" --language="$language" --source-root="$GITHUB_WORKSPACE" --threads=2 --ram=4096
+            "$codeql" database analyze "$work/$language-db" --format=sarifv2.1.0 --output="$work/$language.sarif" --threads=2 --ram=4096
+            python3 - "$work/$language.sarif" "$language" <<'PY'
           import json, os, pathlib, sys
-          root = pathlib.Path(os.environ["SARIF_DIR"])
-          files = sorted(root.glob("*.sarif"))
-          if not files:
-              sys.exit("No SARIF output; scan not qualified")
-          findings = []
-          runs = 0
-          for file in files:
-              data = json.loads(file.read_text())
-              for run in data["runs"]:
-                  runs += 1
-                  if not run["tool"]["driver"]["name"].startswith("CodeQL"):
-                      sys.exit("Unexpected SARIF producer")
-                  if not isinstance(run.get("results"), list):
-                      sys.exit("Missing results list")
-                  if any(i.get("executionSuccessful") is False for i in run.get("invocations", [])):
-                      sys.exit("Unsuccessful analysis invocation")
-                  findings.extend(str(r.get("ruleId", "unknown")) for r in run["results"])
-          if not runs:
+          file, language = sys.argv[1:]
+          data = json.loads(pathlib.Path(file).read_text())
+          runs = data.get("runs")
+          if not isinstance(runs, list) or not runs:
               sys.exit("No analysis runs")
-          print(f"CodeQL {os.environ['LANGUAGE']}: {runs} run(s); {len(findings)} result(s)")
+          findings = []
+          for run in runs:
+              if not run["tool"]["driver"]["name"].startswith("CodeQL"):
+                  sys.exit("Unexpected SARIF producer")
+              if not isinstance(run.get("results"), list):
+                  sys.exit("Missing results list")
+              if any(i.get("executionSuccessful") is False for i in run.get("invocations", [])):
+                  sys.exit("Unsuccessful analysis invocation")
+              findings.extend(str(r.get("ruleId", "unknown")) for r in run["results"])
+          print(f"CodeQL {language}: {len(runs)} run(s); {len(findings)} result(s)")
           if findings:
               print("Rule IDs:", ", ".join(sorted(set(findings))))
               sys.exit(1)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write(f"CodeQL {os.environ['LANGUAGE']}: {runs} run(s), zero results.\n")
+              summary.write(f"CodeQL {language}: {len(runs)} run(s), zero results.\n")
           PY
+            rm -rf -- "$work/$language" "$work/$language-db" "$work/$asset" "$work/$language.sarif"
+          done

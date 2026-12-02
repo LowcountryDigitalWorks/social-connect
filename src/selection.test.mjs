@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {projectCandidates,planSelection} from './selection.mjs';
+const raw={status:'SUCCESS',http_code:200,data:{account_id:'account-a',accounts:[{id:'page-a',name:'Example A',profile_image:'https://example.test/private',is_integrated:false},{id:'page-b',name:'Example B',is_integrated:true}],next_page:''}};
+const a={id:'attempt-a',tenant:'tenant-a',client:'client-a',brandId:123,platform:'FACEBOOK',state:'callback_seen',expires:100};
+const s={...projectCandidates(raw),attemptId:a.id,tenant:a.tenant,client:a.client,brandId:a.brandId,platform:a.platform,expires:90};
+const c={verified:true,attemptId:a.id,tenant:a.tenant,client:a.client,brandId:a.brandId,platform:a.platform,accountId:s.accountId};
+const args={attempt:a,snapshot:s,selected:['page-a'],now:1,correlation:c};
+test('projects minimum fields and ignores image and pagination token',()=>{assert.deepEqual(projectCandidates(raw),{accountId:'account-a',accounts:[{id:'page-a',name:'Example A',integrated:false},{id:'page-b',name:'Example B',integrated:true}],hasNext:false});assert.equal(projectCandidates({...raw,data:{...raw.data,next_page:'cursor'}}).hasNext,true)});
+test('reject malformed, duplicate or provider failure candidates',()=>{for(const d of [{...raw,status:'FAILURE'},{...raw,data:{...raw.data,accounts:[raw.data.accounts[0],raw.data.accounts[0]]}},{...raw,data:{...raw.data,accounts:[{id:'a',name:'n',is_integrated:'false'}]}},{...raw,data:{...raw.data,next_page:{}}}])assert.throws(()=>projectCandidates(d))});
+test('exact verified fixture yields a non-executing proposal only',()=>assert.deepEqual(planSelection(args),{execute:false,brand_id:123,platform:'FACEBOOK',account_id:'account-a',accounts:[{id:'page-a'}]}));
+test('callback alone is insufficient',()=>{for(const correlation of [undefined,{...c,verified:false},{...c,attemptId:'other'},{...c,accountId:'other'},{...c,tenant:'other'},{...c,client:'other'},{...c,brandId:456},{...c,platform:'YOUTUBE'}])assert.throws(()=>planSelection({...args,correlation}))});
+test('reject cross-tenant, client, brand, platform and attempt snapshot',()=>{for(const p of [{tenant:'other'},{client:'other'},{brandId:456},{platform:'YOUTUBE'},{attemptId:'other'},{accountId:'other'}])assert.throws(()=>planSelection({...args,snapshot:{...s,...p}}))});
+test('reject expired, incomplete, and unobserved attempts',()=>{for(const v of [{now:90},{now:100},{now:NaN},{snapshot:{...s,hasNext:true}},{attempt:{...a,state:'started'}}])assert.throws(()=>planSelection({...args,...v}))});
+test('reject arbitrary, duplicate, integrated or empty selections',()=>{for(const selected of [[],['page-z'],['page-b'],['page-a','page-a']])assert.throws(()=>planSelection({...args,selected}))});

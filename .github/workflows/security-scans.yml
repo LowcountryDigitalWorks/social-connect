@@ -1,7 +1,7 @@
 name: Social Connect security scans
 on:
   push:
-    branches: [main]
+    branches: [main, 'social-connect/dev03-selection']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:

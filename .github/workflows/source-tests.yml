@@ -32,3 +32,6 @@ jobs:
           node src/build-static.mjs
           git diff --exit-code -- src/staging-assets.mjs
           node --test src/*.test.mjs
+          node src/build-worker-bundle.mjs > "$RUNNER_TEMP/social-worker-bundle.json"
+          node -e 'const p=require(process.argv[1]); console.log("Bundle SHA256:",p.bundleSha256,"modules:",p.modules.length); if(p.modules.length!==6)process.exit(1)' "$RUNNER_TEMP/social-worker-bundle.json"
+          rm "$RUNNER_TEMP/social-worker-bundle.json"

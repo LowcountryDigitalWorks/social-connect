@@ -87,7 +87,7 @@ Latest verified source baseline before this documentation change: [DEV14 commit 
 
 The source expects a dedicated D1 binding (`SOCIAL_DB`), an authenticated rate limiter (`SOCIAL_RATE_LIMITER`), explicit synthetic mode (`SOCIAL_STAGING_MODE=synthetic-only`) and trusted server configuration (`SOCIAL_STAGING_CONFIG`). The trusted configuration contains the intended HTTPS origin, Access issuer/audience and explicitly assigned identities. Real configuration belongs in approved private deployment settings, not Git.
 
-No deployment command is provided: this source is awaiting runtime and independent security qualification. A protected staging release must verify route coverage, Access policy, key rotation, rate limits, tenant isolation, database batch behavior, rollback and absence of provider-credential access. Never make the staging endpoint publicly accessible merely to demonstrate the interface.
+See the [protected synthetic staging release procedure](docs/protected-staging.md) for the gated deployment sequence and runtime acceptance checklist. No deployment command is provided: this source is awaiting runtime and independent security qualification. A protected staging release must verify route coverage, Access policy, key rotation, rate limits, tenant isolation, database batch behavior, rollback and absence of provider-credential access. Never make the staging endpoint publicly accessible merely to demonstrate the interface.
 
 ## Security and contributions
 

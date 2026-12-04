@@ -1,0 +1,23 @@
+// Offline composition of exact accepted signature verifier and DEV28. No key retrieval or deployment.
+import {createAccessIdentity} from '../access-identity.mjs';
+import {createHttp} from './dev30_http.mjs';
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
+const https=x=>{try{const u=new URL(x);return u.protocol==='https:'&&u.origin===x&&!u.username&&!u.password}catch{return false}};
+const fail=()=>Error('Invalid identity configuration');
+// Reject ambiguous decoded JSON member names at every level, including escaped duplicates.
+export function strictJSON(s){let i=0;const ws=()=>{while(i<s.length&&/[ \t\r\n]/.test(s[i]))i++};const take=x=>{ws();if(s[i++]!==x)throw fail()};const string=()=>{ws();const re=/"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;re.lastIndex=i;const m=re.exec(s);if(!m)throw fail();i=re.lastIndex;return JSON.parse(m[0])};function value(d){if(d>16)throw fail();ws();if(s[i]==='{'){i++;const keys=new Set();ws();if(s[i]!=='}'){while(true){const k=string();if(keys.has(k))throw fail();keys.add(k);take(':');value(d+1);ws();if(s[i]!==',')break;i++}}take('}')}else if(s[i]==='['){i++;ws();if(s[i]!==']'){while(true){value(d+1);ws();if(s[i]!==',')break;i++}}take(']')}else if(s[i]==='"'){string()}else{const re=/(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;re.lastIndex=i;const m=re.exec(s);if(!m)throw fail();i=re.lastIndex}}value(0);ws();if(i!==s.length)throw fail();return JSON.parse(s)}
+function decode(s){if(!/^[A-Za-z0-9_-]+$/.test(s)||s.length%4===1)throw fail();const raw=atob(s.replaceAll('-','+').replaceAll('_','/'));if(btoa(raw).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')!==s)throw fail();return strictJSON(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(raw,c=>c.charCodeAt(0))))}
+// Server-configured selection is explicit, never a JWT role, email/domain or request-selected grant.
+// The selected grant is subsequently rechecked by DEV28 and each storage mutation.
+export function createIdentity({hosts,getKeys,clock=Date.now}){
+ if(!Array.isArray(hosts)||hosts.length<1||hosts.length>100||typeof getKeys!=='function'||typeof clock!=='function')throw fail();
+ const routes=new Map(),audiences=new Set();for(const h of hosts){if(!h||!https(h.origin)||!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(h.issuer)||!id(h.audience)||!Array.isArray(h.subjects)||!h.subjects.length||h.subjects.length>100||routes.has(h.origin))throw fail();const audienceKey=JSON.stringify([h.issuer,h.audience]);if(audiences.has(audienceKey))throw fail();audiences.add(audienceKey);const selected=new Map(),grants=new Set();for(const a of h.subjects){if(!a||!id(a.subject)||!id(a.grant)||typeof a.enabled!=='boolean'||selected.has(a.subject)||grants.has(a.grant))throw fail();selected.set(a.subject,{grant:a.grant,enabled:a.enabled});grants.add(a.grant)}routes.set(h.origin,{issuer:h.issuer,audience:h.audience,selected})}
+ return async(req,origin)=>{try{const u=new URL(req.url),h=routes.get(origin);if(!h||u.origin!==origin||u.username||u.password)return null;const raw=req.headers.get('cf-access-jwt-assertion');if(!raw||raw.length>8192||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(raw))return null;const [header,payload]=raw.split('.');const head=decode(header),p=decode(payload);if(!head||head.typ!=='JWT'||!p||p.type!=='app'||Object.hasOwn(p,'common_name')||typeof p.email!=='string'||p.email.length>254||!/^[^\s@]+@[^\s@]+$/.test(p.email)||!id(p.sub))return null;
+ // Unverified claims only reject malformed tokens and select a preconfigured candidate; never return authority before signature verification.
+ // Synthetic pilot has exactly one application audience per token; no multi-app alias admission.
+ if(!Array.isArray(p.aud)||p.aud.length!==1||p.aud[0]!==h.audience)return null;
+ const candidate=h.selected.get(p.sub);if(!candidate?.enabled)return null;const now=clock();if(!Number.isSafeInteger(now)||now<0)return null;const keys=await getKeys(h.issuer);if(!Array.isArray(keys)||keys.length<1||keys.length>8)return null;
+ const verify=createAccessIdentity({issuer:h.issuer,audience:h.audience,keys,assignments:[{subject:p.sub,tenant:'bridge',role:'agency',enabled:true}],clock:()=>now,maxAge:900});const v=await verify(req);if(v?.verified!==true||v.subject!==p.sub)return null;return {verified:true,kind:'human',actor:candidate.grant,subject:v.subject,issuer:h.issuer,audience:h.audience,origin};
+ }catch{return null}};
+}
+export function createIntegratedHandler({db,hosts,getKeys,resolveTarget,rateLimiter,clock=Date.now}){const authenticate=createIdentity({hosts,getKeys,clock});return createHttp({db,origins:hosts.map(h=>h.origin),authenticate,resolveTarget,rateLimiter,clock:()=>Math.floor(clock()/1000)})}
